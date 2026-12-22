@@ -1,0 +1,49 @@
+name: Build Windows release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build self-contained executable
+        shell: pwsh
+        run: |
+          dotnet publish YunxiuPet.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist-standalone
+          $version = (Get-Content VERSION -Raw).Trim()
+          $asset = "YunxiuPet-v$version-win-x64.exe"
+          Move-Item dist-standalone/YunxiuPet.exe "dist-standalone/$asset"
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "RELEASE_ASSET=dist-standalone/$asset" >> $env:GITHUB_ENV
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          $notes = @"
+          Windows 10 / 11（x64）独立单文件版，内置 .NET 10 运行时。下载 EXE 后双击运行。
+
+          - 十二帧爬行动画，支持自由拖拽、惯性下落。
+          - 自动落到可见窗口顶部，并沿重叠窗口的外露阶梯爬行。
+          - 支持多个窗口围出的内部空隙。
+          - 使用云岫专属图标和系统托盘菜单。
+          "@
+          gh release create $tag $env:RELEASE_ASSET --target $env:GITHUB_SHA --title "云岫桌宠 $tag" --notes $notes
