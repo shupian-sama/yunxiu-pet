@@ -40,4 +40,3 @@ dotnet publish -c Release --self-contained false -o dist
 
 互动灵感来自 [pukeygoddess-pet](https://github.com/NagasakiS0y0/pukeygoddess-pet)。
 
-
