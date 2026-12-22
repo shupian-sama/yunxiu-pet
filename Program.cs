@@ -33,6 +33,8 @@ internal sealed class PetWindow : Window
     private const double Size = 148;
     private const double CrawlSpeed = 36;
     private const double CrawlFramesPerSecond = 12;
+    private const double StruggleFramesPerSecond = 10;
+    private static readonly Point DragPivot = new(.64, .18);
     private enum Motion { Crawl, Drag, Fall, Land }
     private readonly Image sprite = new() { Stretch = Stretch.Uniform };
     private readonly Grid pose = new() { HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
@@ -41,7 +43,11 @@ internal sealed class PetWindow : Window
     private readonly ScaleTransform flip = new();
     private readonly BitmapSource[] frames;
     private readonly BitmapSource[] crawlFrames;
+    private readonly BitmapSource[] struggleFrames;
     private readonly double crawlScale, crawlWidth, crawlHeight;
+    private readonly double struggleScale, struggleWidth, struggleHeight;
+    private readonly PetAudio audio = new();
+    private double humCountdown = Random.Shared.Next(30, 76);
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private Motion motion;
     private double lastTime, stateTime, animationTime, along, vx, vy;
@@ -95,13 +101,19 @@ internal sealed class PetWindow : Window
             105.0 / crawlFrames.Max(frame => frame.PixelHeight));
         crawlWidth = crawlFrames.Max(frame => frame.PixelWidth) * crawlScale;
         crawlHeight = crawlFrames.Max(frame => frame.PixelHeight) * crawlScale;
+        struggleFrames = LoadSprites("Assets/struggle.png", 3, 2);
+        struggleScale = Math.Min(144.0 / struggleFrames.Max(frame => frame.PixelWidth),
+            105.0 / struggleFrames.Max(frame => frame.PixelHeight));
+        struggleWidth = struggleFrames.Max(frame => frame.PixelWidth) * struggleScale;
+        struggleHeight = struggleFrames.Max(frame => frame.PixelHeight) * struggleScale;
         ShowCrawlFrame(0);
         sprite.MouseLeftButtonDown += BeginDrag;
         sprite.MouseMove += Drag;
         sprite.MouseLeftButtonUp += Release;
         sprite.LostMouseCapture += (_, _) => { if (motion == Motion.Drag) StartFall(); };
         var menu = new System.Windows.Controls.ContextMenu();
-        AddMenu(menu, "暂停 / 继续", () => paused = !paused);
+        AddMenu(menu, "暂停 / 继续", TogglePause);
+        AddMenu(menu, "声音开关", audio.ToggleMute);
         AddMenu(menu, "调头", () => direction *= -1);
         AddMenu(menu, "回到屏幕边缘", () => AttachScreen(CurrentMouse()));
         AddMenu(menu, "贴住当前窗口", () => SnapWindow());
@@ -114,7 +126,8 @@ internal sealed class PetWindow : Window
             Visible = true,
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
-        tray.ContextMenuStrip.Items.Add("暂停 / 继续", null, (_, _) => paused = !paused);
+        tray.ContextMenuStrip.Items.Add("暂停 / 继续", null, (_, _) => TogglePause());
+        tray.ContextMenuStrip.Items.Add("声音开关", null, (_, _) => audio.ToggleMute());
         tray.ContextMenuStrip.Items.Add("调头", null, (_, _) => direction *= -1);
         tray.ContextMenuStrip.Items.Add("回到屏幕边缘", null, (_, _) => AttachScreen(CurrentMouse()));
         tray.ContextMenuStrip.Items.Add("贴住当前窗口", null, (_, _) => SnapWindow());
@@ -126,7 +139,7 @@ internal sealed class PetWindow : Window
             lastTime = clock.Elapsed.TotalSeconds;
             CompositionTarget.Rendering += Tick;
         };
-        Closed += (_, _) => { CompositionTarget.Rendering -= Tick; tray.Dispose(); trayIcon.Dispose(); };
+        Closed += (_, _) => { CompositionTarget.Rendering -= Tick; tray.Dispose(); trayIcon.Dispose(); audio.Dispose(); };
     }
 
     private static void AddMenu(System.Windows.Controls.ContextMenu menu, string title, Action action)
@@ -193,13 +206,33 @@ internal sealed class PetWindow : Window
 
     private void ShowCrawlFrame(int index)
     {
+        sprite.VerticalAlignment = VerticalAlignment.Bottom;
         pose.Width = crawlWidth;
         pose.Height = crawlHeight;
         ShowBitmap(crawlFrames[index], crawlScale);
     }
 
+    private void ShowStruggleFrame(int index)
+    {
+        sprite.VerticalAlignment = VerticalAlignment.Top;
+        pose.Width = struggleWidth;
+        pose.Height = struggleHeight;
+        ShowBitmap(struggleFrames[index], struggleScale);
+    }
+
+    private void TogglePause()
+    {
+        paused = !paused;
+        if (paused) audio.StopHum();
+    }
+
+    private void ScheduleHum()
+    {
+        humCountdown = Random.Shared.Next(30, 76);
+    }
     private void ShowFrame(int index)
     {
+        sprite.VerticalAlignment = VerticalAlignment.Bottom;
         var frame = frames[index];
         double scale = Math.Min(144.0 / frame.PixelWidth, 105.0 / frame.PixelHeight);
         pose.Width = frame.PixelWidth * scale;
@@ -244,6 +277,8 @@ internal sealed class PetWindow : Window
         windowTrack = true;
         track = r;
         motion = Motion.Crawl;
+        pose.RenderTransformOrigin = new Point(.5, .5);
+        ScheduleHum();
         ShowCrawlFrame(0);
         RefreshWindowOutline(true);
         UpdateOutlineCrawl();
@@ -262,6 +297,8 @@ internal sealed class PetWindow : Window
         along = edge switch { 0 => candidates[0].X - track.Left, 1 => track.Bottom - candidates[1].Y,
             2 => track.Right - candidates[2].X, _ => candidates[3].Y - track.Top };
         motion = Motion.Crawl;
+        pose.RenderTransformOrigin = new Point(.5, .5);
+        ScheduleHum();
         UpdateCrawl();
     }
 
@@ -407,6 +444,7 @@ internal sealed class PetWindow : Window
         direction = windowTrack ? (vx >= 0 ? -1 : 1) : (vx >= 0 ? 1 : -1);
         motion = Motion.Land;
         stateTime = 0;
+        audio.Play(SoundCue.Land);
         ShowFrame(5);
         UpdateLandingPosition();
     }
@@ -462,6 +500,12 @@ internal sealed class PetWindow : Window
         switch (motion)
         {
             case Motion.Crawl:
+                humCountdown -= dt;
+                if (humCountdown <= 0)
+                {
+                    audio.Play(SoundCue.Hum);
+                    ScheduleHum();
+                }
                 if (attachedWindow != IntPtr.Zero && !TryWindowRect(attachedWindow, out track))
                 {
                     StartFall();
@@ -483,6 +527,11 @@ internal sealed class PetWindow : Window
                     else if (along < 0) { edge = (edge + 3) % 4; along += EdgeLength(edge); }
                     UpdateCrawl();
                 }
+                break;
+            case Motion.Drag:
+                ShowStruggleFrame((int)(stateTime * StruggleFramesPerSecond) % struggleFrames.Length);
+                double lean = Math.Clamp(-vx * .012, -10, 10) * Math.Exp(-7 * (now - lastMouseTime));
+                rotation.Angle = Math.Sin(stateTime * 2 * Math.PI * 1.8) * 10 + lean;
                 break;
             case Motion.Fall:
                 var floor = ScreenBounds(anchor);
@@ -524,6 +573,7 @@ internal sealed class PetWindow : Window
                 if (stateTime > .45)
                 {
                     motion = Motion.Crawl;
+                    ScheduleHum();
                     ShowCrawlFrame(0);
                     if (windowTrack)
                     {
@@ -540,15 +590,22 @@ internal sealed class PetWindow : Window
     {
         if (motion == Motion.Drag) return;
         motion = Motion.Drag;
+        stateTime = 0;
         attachedWindow = IntPtr.Zero;
         enclosedReleasePoint = null;
         lastMouse = CurrentMouse();
-        grabOffset = new Point(anchor.X - lastMouse.X, anchor.Y - lastMouse.Y);
         lastMouseTime = clock.Elapsed.TotalSeconds;
         vx = vy = 0;
-        ShowFrame(3);
+        ShowStruggleFrame(0);
         rotation.Angle = 0;
         flip.ScaleX = 1;
+        pose.RenderTransformOrigin = DragPivot;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        grabOffset = new Point((.5 - DragPivot.X) * pose.Width * dpi.DpiScaleX,
+            (.5 - DragPivot.Y) * pose.Height * dpi.DpiScaleY);
+        anchor = new Point(lastMouse.X + grabOffset.X, lastMouse.Y + grabOffset.Y);
+        PositionWindow();
+        audio.Play(SoundCue.Pickup);
         sprite.CaptureMouse();
         e.Handled = true;
     }
@@ -589,6 +646,8 @@ internal sealed class PetWindow : Window
         }
         attachedWindow = IntPtr.Zero;
         motion = Motion.Fall;
+        audio.Play(SoundCue.Fall);
+        pose.RenderTransformOrigin = new Point(.5, .5);
         rotation.Angle = 0;
         flip.ScaleX = 1;
         ShowFrame(4);
