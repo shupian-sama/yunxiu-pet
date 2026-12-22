@@ -14,9 +14,21 @@ internal sealed class WindowOutline
     public double Length { get; private set; }
     public IReadOnlyList<Point> Vertices { get; }
 
-    public WindowOutline(IReadOnlyList<Rect> rectangles, double radius)
+    public static WindowOutline NearestBoundary(IReadOnlyList<Rect> rectangles, double radius, Point reference)
     {
-        Vertices = TraceExterior(rectangles);
+        var boundaries = TraceBoundaries(rectangles);
+        return boundaries
+            .Where(vertices => SignedArea(vertices) < 0 ||
+                (vertices.Max(p => p.X) - vertices.Min(p => p.X) >= 2 * radius &&
+                 vertices.Max(p => p.Y) - vertices.Min(p => p.Y) >= 2 * radius))
+            .Select(vertices => new WindowOutline(vertices, radius))
+            .MinBy(path => (path.Sample(path.Nearest(reference)).Position - reference).LengthSquared)
+            ?? throw new InvalidOperationException("No traversable window boundary was found.");
+    }
+
+    private WindowOutline(IReadOnlyList<Point> vertices, double radius)
+    {
+        Vertices = vertices;
         int count = Vertices.Count;
         var directions = new Vector[count];
         var normals = new Vector[count];
@@ -125,7 +137,7 @@ internal sealed class WindowOutline
 
     // The coordinate grid represents the exact union of axis-aligned window rectangles.
     // Grid edges shared by two occupied cells are interior seams and are discarded.
-    private static IReadOnlyList<Point> TraceExterior(IReadOnlyList<Rect> rectangles)
+    private static IReadOnlyList<IReadOnlyList<Point>> TraceBoundaries(IReadOnlyList<Rect> rectangles)
     {
         double[] xs = rectangles.SelectMany(r => new[] { r.Left, r.Right }).Distinct().Order().ToArray();
         double[] ys = rectangles.SelectMany(r => new[] { r.Top, r.Bottom }).Distinct().Order().ToArray();
@@ -160,8 +172,7 @@ internal sealed class WindowOutline
                 if (!Filled(x + 1, y)) AddEdge(br, tr);
             }
 
-        List<Point>? exterior = null;
-        double largestArea = 0;
+        var boundaries = new List<IReadOnlyList<Point>>();
         while (edges.Count > 0)
         {
             Point first = edges.Keys.First();
@@ -179,22 +190,23 @@ internal sealed class WindowOutline
                 current = next;
             } while (current != first);
 
-            double area = Math.Abs(loop.Select((p, i) =>
+            var corners = loop.Where((p, i) =>
             {
-                Point next = loop[(i + 1) % loop.Count];
-                return p.X * next.Y - next.X * p.Y;
-            }).Sum());
-            if (area > largestArea)
-            {
-                largestArea = area;
-                exterior = loop.Where((p, i) =>
-                {
-                    Point before = loop[(i + loop.Count - 1) % loop.Count];
-                    Point after = loop[(i + 1) % loop.Count];
-                    return Vector.CrossProduct(p - before, after - p) != 0;
-                }).ToList();
-            }
+                Point before = loop[(i + loop.Count - 1) % loop.Count];
+                Point after = loop[(i + 1) % loop.Count];
+                return Vector.CrossProduct(p - before, after - p) != 0;
+            }).ToList();
+            if (corners.Count >= 4) boundaries.Add(corners);
         }
-        return exterior ?? throw new InvalidOperationException("No window exterior was found.");
+        return boundaries;
+    }
+
+    private static double SignedArea(IReadOnlyList<Point> loop)
+    {
+        return loop.Select((p, i) =>
+        {
+            Point next = loop[(i + 1) % loop.Count];
+            return p.X * next.Y - next.X * p.Y;
+        }).Sum() / 2;
     }
 }

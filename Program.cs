@@ -355,7 +355,7 @@ internal sealed class PetWindow : Window
         if (!force && rectangles.Length == 1 && outlineRectangles.Length == 1)
             reference += rectangles[0].TopLeft - outlineRectangles[0].TopLeft;
         double radius = crawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
-        outline = new WindowOutline(rectangles, radius);
+        outline = WindowOutline.NearestBoundary(rectangles, radius, reference);
         outlineRectangles = rectangles;
         outlineDistance = outline.Nearest(reference);
     }

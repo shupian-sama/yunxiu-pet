@@ -8,9 +8,13 @@
 
 - 沿屏幕工作区边缘循环爬行。
 - 左键拖拽、松手下落，快速甩动时带有惯性。
-- 下落时自动检测可见窗口的顶部，在窗口上着陆。相互重叠或接触的普通窗口组成同一个外轮廓，角色沿外露的台阶爬行。
+- 下落时自动检测可见窗口的顶部，在窗口上着陆。相互重叠或接触的普通窗口组成同一个外轮廓，角色沿外露的台阶爬行，四周窗口围成的内部空隙也可以独立环绕。
 - 跟随窗口移动和缩放，窗口最小化或关闭时会重新下落。
 - 右键角色或托盘图标可暂停、调头、切换屏幕边缘、贴住当前窗口或退出。
+
+## 下载
+
+前往 [GitHub Releases](https://github.com/shupian-sama/yunxiu-pet/releases/latest) 下载 Windows x64 独立 EXE，双击运行。
 
 ## 本地编译与运行
 
@@ -28,6 +32,12 @@ dotnet publish -c Release --self-contained false -o dist
 
 双击 dist/YunxiuPet.exe 启动程序。
 
+生成独立单文件版：
+
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o dist-standalone
+```
+
 ## 动画素材
 
 ![云岫的十二帧爬行动画](Assets/crawl-v2.png)
@@ -39,4 +49,5 @@ dotnet publish -c Release --self-contained false -o dist
 源代码及文档采用 MIT 许可证。云岫是仓库作者的原创角色，角色形象及美术素材仅随本项目公开供桌宠构建与运行使用，独立使用请联系作者。
 
 互动灵感来自 [pukeygoddess-pet](https://github.com/NagasakiS0y0/pukeygoddess-pet)。
+
 
