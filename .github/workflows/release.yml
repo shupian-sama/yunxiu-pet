@@ -43,7 +43,8 @@ jobs:
 
           - 十二帧爬行动画，支持自由拖拽、惯性下落。
           - 自动落到可见窗口顶部，并沿重叠窗口的外露阶梯爬行。
-          - 支持多个窗口围出的内部空隙。
+          - 修复多个窗口围出内部空隙时的松手惯性和路径切换，保持内圈爬行。
           - 使用云岫专属图标和系统托盘菜单。
           "@
           gh release create $tag $env:RELEASE_ASSET --target $env:GITHUB_SHA --title "云岫桌宠 $tag" --notes $notes
+

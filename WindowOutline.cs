@@ -14,18 +14,57 @@ internal sealed class WindowOutline
     public double Length { get; private set; }
     public IReadOnlyList<Point> Vertices { get; }
 
-    public static WindowOutline NearestBoundary(IReadOnlyList<Rect> rectangles, double radius, Point reference)
+    public bool IsEnclosed => SignedArea(Vertices) > 0;
+
+    public bool Contains(Point point)
     {
-        var boundaries = TraceBoundaries(rectangles);
+        bool inside = false;
+        for (int i = 0; i < Vertices.Count; i++)
+        {
+            Point a = Vertices[i], b = Vertices[(i + 1) % Vertices.Count];
+            if ((a.Y > point.Y) == (b.Y > point.Y)) continue;
+            if (point.X < a.X + (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y))
+                inside = !inside;
+        }
+        return inside;
+    }
+
+    public static WindowOutline? EnclosingBoundary(IReadOnlyList<Rect> rectangles, double radius, Point reference)
+    {
+        return TraversableBoundaries(rectangles, radius)
+            .FirstOrDefault(path => path.IsEnclosed && path.Contains(reference));
+    }
+
+    public static WindowOutline NearestBoundary(IReadOnlyList<Rect> rectangles, double radius, Point reference, WindowOutline? previous = null)
+    {
+        var boundaries = TraversableBoundaries(rectangles, radius).ToArray();
+        var enclosed = boundaries.FirstOrDefault(path => path.IsEnclosed && path.Contains(reference));
+        if (enclosed != null) return enclosed;
+        if (previous?.IsEnclosed == true)
+        {
+            // Match the old enclosed region across small changes to the window geometry.
+            var overlap = boundaries.Where(path => path.IsEnclosed)
+                .Select(path => (Path: path, Count: Enumerable.Range(0, 16)
+                    .Count(i => path.Contains(previous.Sample(previous.Length * i / 16).Position))))
+                .Where(candidate => candidate.Count > 0)
+                .OrderByDescending(candidate => candidate.Count)
+                .FirstOrDefault();
+            if (overlap.Path != null) return overlap.Path;
+        }
         return boundaries
-            .Where(vertices => SignedArea(vertices) < 0 ||
-                (vertices.Max(p => p.X) - vertices.Min(p => p.X) >= 2 * radius &&
-                 vertices.Max(p => p.Y) - vertices.Min(p => p.Y) >= 2 * radius))
-            .Select(vertices => new WindowOutline(vertices, radius))
             .MinBy(path => (path.Sample(path.Nearest(reference)).Position - reference).LengthSquared)
             ?? throw new InvalidOperationException("No traversable window boundary was found.");
     }
 
+    private static IEnumerable<WindowOutline> TraversableBoundaries(IReadOnlyList<Rect> rectangles, double radius)
+    {
+        if (rectangles.Count == 0) return Enumerable.Empty<WindowOutline>();
+        return TraceBoundaries(rectangles)
+            .Where(vertices => SignedArea(vertices) < 0 ||
+                (vertices.Max(p => p.X) - vertices.Min(p => p.X) >= 2 * radius &&
+                 vertices.Max(p => p.Y) - vertices.Min(p => p.Y) >= 2 * radius))
+            .Select(vertices => new WindowOutline(vertices, radius));
+    }
     private WindowOutline(IReadOnlyList<Point> vertices, double radius)
     {
         Vertices = vertices;

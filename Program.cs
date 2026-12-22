@@ -54,6 +54,7 @@ internal sealed class PetWindow : Window
     private WindowOutline? outline;
     private Rect[] outlineRectangles = Array.Empty<Rect>();
     private double outlineDistance, lastOutlineRefresh;
+    private Point? enclosedReleasePoint;
     private readonly Forms.NotifyIcon tray;
     private readonly System.Drawing.Icon trayIcon;
     private bool paused;
@@ -230,6 +231,7 @@ internal sealed class PetWindow : Window
         attachedWindow = IntPtr.Zero;
         windowTrack = false;
         outline = null;
+        enclosedReleasePoint = null;
         track = ScreenBounds(point);
         AttachNearest(point);
     }
@@ -273,7 +275,9 @@ internal sealed class PetWindow : Window
             DwmGetWindowAttribute(hwnd, 9, out NativeRect bounds, Marshal.SizeOf<NativeRect>()) != 0) return false;
         var className = new StringBuilder(256);
         GetClassName(hwnd, className, className.Capacity);
-        if (className.ToString() is "WorkerW" or "Progman" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
+        string name = className.ToString();
+        if (name is "WorkerW" or "Progman" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
+            name.StartsWith("HwndWrapper[YunxiuPet;", StringComparison.Ordinal)) return false;
         if (bounds.Right - bounds.Left < 120 || bounds.Bottom - bounds.Top < 120) return false;
         r = new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
         return true;
@@ -321,14 +325,35 @@ internal sealed class PetWindow : Window
         return windows;
     }
 
+    private static bool IsOrdinaryWindow((IntPtr Handle, Rect Bounds) window)
+    {
+        return !IsZoomed(window.Handle) && !window.Bounds.Contains(ScreenBounds(window.Bounds.TopLeft));
+    }
+
+    private void SelectReleaseGap()
+    {
+        var rectangles = VisibleWindows().Where(IsOrdinaryWindow).Select(window => window.Bounds).ToArray();
+        double radius = crawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var gap = WindowOutline.EnclosingBoundary(rectangles, radius, anchor);
+        if (gap == null)
+        {
+            var mouse = CurrentMouse();
+            gap = WindowOutline.EnclosingBoundary(rectangles, radius, mouse);
+            if (gap == null) return;
+            anchor = mouse;
+        }
+
+        enclosedReleasePoint = anchor;
+        vx = 0;
+        vy = Math.Max(0, vy);
+    }
     private Rect[] ConnectedWindows()
     {
         var component = new List<Rect> { track };
         if (IsZoomed(attachedWindow)) return component.ToArray();
 
         var candidates = VisibleWindows()
-            .Where(window => window.Handle != attachedWindow && !IsZoomed(window.Handle) &&
-                !window.Bounds.Contains(ScreenBounds(window.Bounds.TopLeft)))
+            .Where(window => window.Handle != attachedWindow && IsOrdinaryWindow(window))
             .Select(window => window.Bounds)
             .ToList();
 
@@ -355,9 +380,10 @@ internal sealed class PetWindow : Window
         if (!force && rectangles.Length == 1 && outlineRectangles.Length == 1)
             reference += rectangles[0].TopLeft - outlineRectangles[0].TopLeft;
         double radius = crawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
-        outline = WindowOutline.NearestBoundary(rectangles, radius, reference);
+        outline = WindowOutline.NearestBoundary(rectangles, radius, enclosedReleasePoint ?? reference, outline);
         outlineRectangles = rectangles;
         outlineDistance = outline.Nearest(reference);
+        enclosedReleasePoint = null;
     }
 
     private void UpdateOutlineCrawl()
@@ -373,6 +399,7 @@ internal sealed class PetWindow : Window
     {
         attachedWindow = target;
         windowTrack = target != IntPtr.Zero;
+        if (!windowTrack) enclosedReleasePoint = null;
         outline = null;
         track = bounds;
         edge = windowTrack ? 2 : 0;
@@ -460,7 +487,9 @@ internal sealed class PetWindow : Window
             case Motion.Fall:
                 var floor = ScreenBounds(anchor);
                 double radius = pose.Height / 2 * VisualTreeHelper.GetDpi(this).DpiScaleY;
-                double catchMargin = stateTime <= dt + .001 ? Math.Min(12, radius / 2) : 0;
+                double catchMargin = stateTime <= dt + .001
+                    ? enclosedReleasePoint.HasValue ? radius : Math.Min(12, radius / 2)
+                    : 0;
                 var previousFoot = new Point(anchor.X, anchor.Y + radius - catchMargin);
                 vy += 1250 * dt;
                 anchor.X += vx * dt;
@@ -512,6 +541,7 @@ internal sealed class PetWindow : Window
         if (motion == Motion.Drag) return;
         motion = Motion.Drag;
         attachedWindow = IntPtr.Zero;
+        enclosedReleasePoint = null;
         lastMouse = CurrentMouse();
         grabOffset = new Point(anchor.X - lastMouse.X, anchor.Y - lastMouse.Y);
         lastMouseTime = clock.Elapsed.TotalSeconds;
@@ -551,7 +581,12 @@ internal sealed class PetWindow : Window
 
     private void StartFall()
     {
-        if (motion != Motion.Drag) vx = vy = 0;
+        if (motion == Motion.Drag) SelectReleaseGap();
+        else
+        {
+            vx = vy = 0;
+            enclosedReleasePoint = null;
+        }
         attachedWindow = IntPtr.Zero;
         motion = Motion.Fall;
         rotation.Angle = 0;
