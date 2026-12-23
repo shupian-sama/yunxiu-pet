@@ -291,6 +291,11 @@ internal sealed class PetWindow : Window
     private void ShowFrame(int index)
     {
         sprite.VerticalAlignment = VerticalAlignment.Bottom;
+        if (dragonMode && index == 5)
+        {
+            ShowActionFrame(dragonActions[2], 100, 65);
+            return;
+        }
         ShowActionFrame(dragonMode ? dragonActions[index - 3] : frames[index],
             dragonMode ? 135 : 144, dragonMode ? 85 : 105);
     }
