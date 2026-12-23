@@ -52,7 +52,7 @@ internal sealed class PetAudio : IDisposable
         if (Muted) Stop();
     }
 
-    private void Stop()
+    public void Stop()
     {
         if (currentCue is SoundCue cue)
             players[cue].Stop();
@@ -66,3 +66,4 @@ internal sealed class PetAudio : IDisposable
         foreach (var stream in streams) stream.Dispose();
     }
 }
+

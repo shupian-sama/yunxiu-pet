@@ -34,7 +34,9 @@ internal sealed class PetWindow : Window
     private const double CrawlSpeed = 36;
     private const double CrawlFramesPerSecond = 12;
     private const double StruggleFramesPerSecond = 10;
-    private static readonly Point DragPivot = new(.64, .18);
+    private const double DragonFramesPerSecond = 10;
+    private bool dragonMode;
+    private Point DragPivot => dragonMode ? new Point(.58, .18) : new Point(.64, .18);
     private enum Motion { Crawl, Drag, Fall, Land }
     private readonly Image sprite = new() { Stretch = Stretch.Uniform };
     private readonly Grid pose = new() { HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
@@ -44,6 +46,9 @@ internal sealed class PetWindow : Window
     private readonly BitmapSource[] frames;
     private readonly BitmapSource[] crawlFrames;
     private readonly BitmapSource[] struggleFrames;
+    private readonly BitmapSource[] dragonCrawlFrames, dragonActions;
+    private readonly double dragonScale, dragonWidth, dragonHeight;
+    private double ActiveCrawlHeight => dragonMode ? dragonHeight : crawlHeight;
     private readonly double crawlScale, crawlWidth, crawlHeight;
     private readonly double struggleScale, struggleWidth, struggleHeight;
     private readonly PetAudio audio = new();
@@ -106,6 +111,12 @@ internal sealed class PetWindow : Window
             105.0 / struggleFrames.Max(frame => frame.PixelHeight));
         struggleWidth = struggleFrames.Max(frame => frame.PixelWidth) * struggleScale;
         struggleHeight = struggleFrames.Max(frame => frame.PixelHeight) * struggleScale;
+        dragonCrawlFrames = LoadSprites("Assets/dragon-crawl.png", 3, 4);
+        dragonActions = LoadSprites("Assets/dragon-actions.png", 3, 1);
+        dragonScale = Math.Min(135.0 / dragonCrawlFrames.Max(frame => frame.PixelWidth),
+            83.0 / dragonCrawlFrames.Max(frame => frame.PixelHeight));
+        dragonWidth = dragonCrawlFrames.Max(frame => frame.PixelWidth) * dragonScale;
+        dragonHeight = dragonCrawlFrames.Max(frame => frame.PixelHeight) * dragonScale;
         ShowCrawlFrame(0);
         sprite.MouseLeftButtonDown += BeginDrag;
         sprite.MouseMove += Drag;
@@ -113,6 +124,7 @@ internal sealed class PetWindow : Window
         sprite.LostMouseCapture += (_, _) => { if (motion == Motion.Drag) StartFall(); };
         var menu = new System.Windows.Controls.ContextMenu();
         AddMenu(menu, "暂停 / 继续", TogglePause);
+        AddMenu(menu, "切换角色（云岫 / 小龙）", ToggleCharacter);
         AddMenu(menu, "声音开关", audio.ToggleMute);
         AddMenu(menu, "调头", () => direction *= -1);
         AddMenu(menu, "回到屏幕边缘", () => AttachScreen(CurrentMouse()));
@@ -127,6 +139,7 @@ internal sealed class PetWindow : Window
             ContextMenuStrip = new Forms.ContextMenuStrip()
         };
         tray.ContextMenuStrip.Items.Add("暂停 / 继续", null, (_, _) => TogglePause());
+        tray.ContextMenuStrip.Items.Add("切换角色（云岫 / 小龙）", null, (_, _) => ToggleCharacter());
         tray.ContextMenuStrip.Items.Add("声音开关", null, (_, _) => audio.ToggleMute());
         tray.ContextMenuStrip.Items.Add("调头", null, (_, _) => direction *= -1);
         tray.ContextMenuStrip.Items.Add("回到屏幕边缘", null, (_, _) => AttachScreen(CurrentMouse()));
@@ -207,17 +220,62 @@ internal sealed class PetWindow : Window
     private void ShowCrawlFrame(int index)
     {
         sprite.VerticalAlignment = VerticalAlignment.Bottom;
-        pose.Width = crawlWidth;
-        pose.Height = crawlHeight;
-        ShowBitmap(crawlFrames[index], crawlScale);
+        pose.Width = dragonMode ? dragonWidth : crawlWidth;
+        pose.Height = ActiveCrawlHeight;
+        ShowBitmap(dragonMode ? dragonCrawlFrames[index] : crawlFrames[index], dragonMode ? dragonScale : crawlScale);
     }
 
     private void ShowStruggleFrame(int index)
     {
         sprite.VerticalAlignment = VerticalAlignment.Top;
+        if (dragonMode)
+        {
+            ShowActionFrame(dragonActions[0], 100, 105);
+            return;
+        }
         pose.Width = struggleWidth;
         pose.Height = struggleHeight;
         ShowBitmap(struggleFrames[index], struggleScale);
+    }
+
+    private void ToggleCharacter()
+    {
+        dragonMode = !dragonMode;
+        audio.Stop();
+        ScheduleHum();
+        animationTime = 0;
+        switch (motion)
+        {
+            case Motion.Crawl:
+                ShowCrawlFrame(0);
+                if (windowTrack)
+                {
+                    RefreshWindowOutline(true);
+                    UpdateOutlineCrawl();
+                }
+                else UpdateCrawl();
+                break;
+            case Motion.Drag:
+                ShowStruggleFrame(0);
+                pose.RenderTransformOrigin = DragPivot;
+                UpdateGrabOffset();
+                var mouse = CurrentMouse();
+                anchor = new Point(mouse.X + grabOffset.X, mouse.Y + grabOffset.Y);
+                PositionWindow();
+                break;
+            case Motion.Fall:
+                ShowFrame(4);
+                break;
+            case Motion.Land:
+                ShowFrame(5);
+                UpdateLandingPosition();
+                break;
+        }
+    }
+
+    private void PlaySound(SoundCue cue)
+    {
+        if (!dragonMode) audio.Play(cue);
     }
 
     private void TogglePause()
@@ -233,8 +291,13 @@ internal sealed class PetWindow : Window
     private void ShowFrame(int index)
     {
         sprite.VerticalAlignment = VerticalAlignment.Bottom;
-        var frame = frames[index];
-        double scale = Math.Min(144.0 / frame.PixelWidth, 105.0 / frame.PixelHeight);
+        ShowActionFrame(dragonMode ? dragonActions[index - 3] : frames[index],
+            dragonMode ? 135 : 144, dragonMode ? 85 : 105);
+    }
+
+    private void ShowActionFrame(BitmapSource frame, double maxWidth, double maxHeight)
+    {
+        double scale = Math.Min(maxWidth / frame.PixelWidth, maxHeight / frame.PixelHeight);
         pose.Width = frame.PixelWidth * scale;
         pose.Height = frame.PixelHeight * scale;
         ShowBitmap(frame, scale);
@@ -370,7 +433,7 @@ internal sealed class PetWindow : Window
     private void SelectReleaseGap()
     {
         var rectangles = VisibleWindows().Where(IsOrdinaryWindow).Select(window => window.Bounds).ToArray();
-        double radius = crawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
+        double radius = ActiveCrawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
         var gap = WindowOutline.EnclosingBoundary(rectangles, radius, anchor);
         if (gap == null)
         {
@@ -416,7 +479,7 @@ internal sealed class PetWindow : Window
         Point reference = anchor;
         if (!force && rectangles.Length == 1 && outlineRectangles.Length == 1)
             reference += rectangles[0].TopLeft - outlineRectangles[0].TopLeft;
-        double radius = crawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
+        double radius = ActiveCrawlHeight / 2 * VisualTreeHelper.GetDpi(this).DpiScaleX;
         outline = WindowOutline.NearestBoundary(rectangles, radius, enclosedReleasePoint ?? reference, outline);
         outlineRectangles = rectangles;
         outlineDistance = outline.Nearest(reference);
@@ -444,7 +507,7 @@ internal sealed class PetWindow : Window
         direction = windowTrack ? (vx >= 0 ? -1 : 1) : (vx >= 0 ? 1 : -1);
         motion = Motion.Land;
         stateTime = 0;
-        audio.Play(SoundCue.Land);
+        PlaySound(SoundCue.Land);
         ShowFrame(5);
         UpdateLandingPosition();
     }
@@ -500,20 +563,32 @@ internal sealed class PetWindow : Window
         switch (motion)
         {
             case Motion.Crawl:
-                humCountdown -= dt;
-                if (humCountdown <= 0)
+                if (!dragonMode)
                 {
-                    audio.Play(SoundCue.Hum);
-                    ScheduleHum();
+                    humCountdown -= dt;
+                    if (humCountdown <= 0)
+                    {
+                        PlaySound(SoundCue.Hum);
+                        ScheduleHum();
+                    }
                 }
                 if (attachedWindow != IntPtr.Zero && !TryWindowRect(attachedWindow, out track))
                 {
                     StartFall();
                     break;
                 }
+                double previousAnimationTime = animationTime;
                 animationTime += dt;
-                ShowCrawlFrame((int)(animationTime * CrawlFramesPerSecond) % crawlFrames.Length);
-                double distance = direction * CrawlSpeed * dt * VisualTreeHelper.GetDpi(this).DpiScaleX;
+                double fps = dragonMode ? DragonFramesPerSecond : CrawlFramesPerSecond;
+                int count = dragonMode ? dragonCrawlFrames.Length : crawlFrames.Length;
+                ShowCrawlFrame((int)(animationTime * fps) % count);
+                double travel = dt;
+                if (dragonMode)
+                {
+                    double omega = 2 * Math.PI * fps / count;
+                    travel -= .78 * (Math.Sin(omega * animationTime) - Math.Sin(omega * previousAnimationTime)) / omega;
+                }
+                double distance = direction * CrawlSpeed * travel * VisualTreeHelper.GetDpi(this).DpiScaleX;
                 if (windowTrack)
                 {
                     RefreshWindowOutline();
@@ -600,14 +675,19 @@ internal sealed class PetWindow : Window
         rotation.Angle = 0;
         flip.ScaleX = 1;
         pose.RenderTransformOrigin = DragPivot;
+        UpdateGrabOffset();
+        anchor = new Point(lastMouse.X + grabOffset.X, lastMouse.Y + grabOffset.Y);
+        PositionWindow();
+        PlaySound(SoundCue.Pickup);
+        sprite.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void UpdateGrabOffset()
+    {
         var dpi = VisualTreeHelper.GetDpi(this);
         grabOffset = new Point((.5 - DragPivot.X) * pose.Width * dpi.DpiScaleX,
             (.5 - DragPivot.Y) * pose.Height * dpi.DpiScaleY);
-        anchor = new Point(lastMouse.X + grabOffset.X, lastMouse.Y + grabOffset.Y);
-        PositionWindow();
-        audio.Play(SoundCue.Pickup);
-        sprite.CaptureMouse();
-        e.Handled = true;
     }
 
     private void Drag(object sender, MouseEventArgs e)
@@ -646,7 +726,7 @@ internal sealed class PetWindow : Window
         }
         attachedWindow = IntPtr.Zero;
         motion = Motion.Fall;
-        audio.Play(SoundCue.Fall);
+        PlaySound(SoundCue.Fall);
         pose.RenderTransformOrigin = new Point(.5, .5);
         rotation.Angle = 0;
         flip.ScaleX = 1;

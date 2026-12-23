@@ -7,6 +7,7 @@
 ## 功能
 
 - 沿屏幕工作区边缘循环爬行。
+- 右键选择「切换角色（云岫 / 小龙）」即可在云岫和青蓝色小龙间即时切换。小龙采用十二帧伸缩拱背的蠕动动画，所有动作保持静音。
 - 左键拎起角色时，她会摆动身体、挥动手脚挣扎；松手下落，快速甩动时带有惯性。
 - 下落时自动检测可见窗口的顶部，在窗口上着陆。相互重叠或接触的普通窗口组成同一个外轮廓，角色沿外露的台阶爬行，四周窗口围成的内部空隙也可以独立环绕。将角色拖到封闭空隙中松手，她会垂直下落并沿内圈爬行。窗口位置发生小幅改变时继续跟随原内圈。
 - 跟随窗口移动和缩放，窗口最小化或关闭时会重新下落。
@@ -43,7 +44,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 
 ![云岫的十二帧爬行动画](Assets/crawl-v2.png)
 
-爬行动画使用三列四行的透明 PNG 图集，共十二帧，每秒十二帧。下落和着陆姿势位于 Assets/sprites.png。Assets/struggle.png 包含六帧被拎起时的挣扎循环，程序以固定的头部为轴摆动。图标位于 Assets/pet.ico。
+爬行动画使用三列四行的透明 PNG 图集，共十二帧，每秒十二帧。下落和着陆姿势位于 Assets/sprites.png。Assets/struggle.png 包含六帧被拎起时的挣扎循环，程序以固定的头部为轴摆动。Assets/dragon-crawl.png 和 Assets/dragon-actions.png 分别包含小龙的十二帧蠕动及拎起、下落、着陆姿势。图标位于 Assets/pet.ico。
 
 ## 声音素材
 
@@ -54,6 +55,7 @@ Assets/Sounds 目录内含四段作者提供的录音，依次对应拎起、下
 源代码及文档采用 MIT 许可证。云岫是仓库作者的原创角色，角色形象、美术与配音素材随本项目公开供桌宠构建与运行使用，独立使用请联系作者。
 
 互动灵感来自 [pukeygoddess-pet](https://github.com/NagasakiS0y0/pukeygoddess-pet)。
+
 
 
 
